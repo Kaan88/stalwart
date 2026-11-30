@@ -6,6 +6,7 @@
 
 use calcard::vcard::VCardVersion;
 use compact_str::{CompactString, ToCompactString};
+use http_proto::range::ByteRange;
 use trc::Value;
 
 pub mod parser;
@@ -54,12 +55,6 @@ pub struct RequestHeaders<'x> {
     pub if_range: Option<&'x str>,
     /// A PUT body too large for memory, already in the blob store (hash, size).
     pub stored_body: Option<(types::blob_hash::BlobHash, u64)>,
-}
-
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub enum ByteRange {
-    Offset { start: u64, end: Option<u64> },
-    Suffix(u64),
 }
 
 pub struct ResourceState<T: AsRef<str>> {

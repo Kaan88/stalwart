@@ -57,7 +57,7 @@ use hyper::{
     body::{self, Body},
     header::{
         self, CONNECTION, CONTENT_ENCODING, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST,
-        HeaderValue, X_FRAME_OPTIONS,
+        HeaderValue, IF_RANGE, RANGE, X_FRAME_OPTIONS,
     },
     server::conn::http1,
     service::service_fn,
@@ -269,12 +269,40 @@ impl ParseHttp for Server {
                                         filename: name.to_string(),
                                         content_type,
                                         prefix,
-                                        blob,
+                                        body,
+                                        range,
+                                    }) => (prefix, body, Some(range)),
+                                    Some(RangedContents::Unsatisfiable { total }) => {
+                                        return Ok(HttpResponse::new(
+                                            StatusCode::RANGE_NOT_SATISFIABLE,
+                                        )
+                                        .with_accept_ranges()
+                                        .with_etag(etag)
+                                        .with_content_range(format!("bytes */{total}")));
                                     }
-                                    .into_http_response())
-                                }
-                                None => Err(trc::ResourceEvent::NotFound.into_err()),
+                                    None => return Err(trc::ResourceEvent::NotFound.into_err()),
+                                },
                             };
+
+                            let content_type = req
+                                .uri()
+                                .query()
+                                .and_then(|q| {
+                                    form_urlencoded::parse(q.as_bytes())
+                                        .find(|(k, _)| k == "accept")
+                                        .map(|(_, v)| v.into_owned())
+                                })
+                                .unwrap_or("application/octet-stream".to_string());
+
+                            return Ok(DownloadResponse {
+                                filename: name.to_string(),
+                                content_type,
+                                etag,
+                                prefix,
+                                blob,
+                                range,
+                            }
+                            .into_http_response());
                         }
                     }
                     ("upload", &Method::POST) => {
@@ -955,9 +983,13 @@ impl ParseHttp for Server {
                             return Ok(response);
                         }
                     };
-                    return self
-                        .handle_exchange_request(req, endpoint, access_token, &session)
-                        .await;
+                    return Box::pin(self.handle_exchange_request(
+                        req,
+                        endpoint,
+                        access_token,
+                        &session,
+                    ))
+                    .await;
                 }
                 if path.next().is_none() {
                     if let Some((content_type, body)) = external
